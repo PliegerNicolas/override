@@ -175,24 +175,45 @@ int main(void) {
     syscall_nbr = 0;
     status = 0;
 
-    if (pid == 0) {
-        /* When the parent of this child process dies, it receives a SIGHUP signal. */
+    if (pid == 0) { /** Child Process */
+        /**
+         * `PR_SET_PDEATHSIG` sets the parent's death signal to `SIGHUP`.
+         * When this process' parent dies, it receives the configured signal.
+         * (cf. https://man7.org/linux/man-pages/man2/PR_SET_PDEATHSIG.2const.html)
+        */
         prctl(PR_SET_PDEATHSIG, SIGHUP);
-        /* Allows the parent to trace this child process. The man page indicates to call raise(SIGSTOP) after it, to prevent race conditions. This causes the child to stop on every syscall-entry, waking the parent up. */
+        /**
+         * `PTRACE_TRACEME` makes the parent the tracer of this process.
+         * On "trace worthy" events, the kernel pauses the child process.
+         * The parent process can wait for the child's state changes (`stopped`, `continued`, `terminated`).
+         * While the child is stopped, the parent can inspect it or modify its registers and memory.
+         * The `stopped` state change is the one reporting these pauses.
+         * (cf. https://man7.org/linux/man-pages/man2/ptrace.2.html)
+         * 
+         * Note: because a process can only have one tracer.
+         *   if GDB already traces the child when it reaches this line,
+         *   this call fails with `EPERM` and the parent never becomes its tracer.
+        */
         ptrace(PTRACE_TRACEME, 0, 0, 0);
+        /** From here on is a simple use of depreciated function allowing a buffer overflow. */
         puts("Give me some shellcode, k");
-        /* Allows easy buffer overflows. Depreciated function. */
         gets(buffer);
-    } else {
+    } else { /** Parent process */
         do {
-            /* Waits for a state change in a child process. */
+            /** Waits for any child's state change (`stopped`, `continued`, `terminated`). */
             wait(&status);
-            /* If child process terminated normally (through `exit()` or return from `main()`) or if terminated by a signal. */
+            /** If the child was terminated normally (`WIFEXITED()`) or by a signal (`WIFSIGNALED()`) */
             if (WIFEXITED(status) || WIFSIGNALED(status)) {
                 puts("child is exiting...");
                 return 0;
             }
-            /* Reads the stopped child's `orig_eax` slot: the number of the syscall it is entering, or a negative value if this stop isn't a syscall entry. */
+            /**
+             * The kernel keeps a record for each process, in which it tracks its state (such as its registers).
+             * It is used, for example, on syscalls, where it temporarily stores the state of the process when entering kernel space and restores it when going back to user space.
+             * On i386 syscalls, the syscall number is also kept in the `ORIG_EAX` slot, which `PTRACE_PEEKUSER` reads here, trying to detect a execve call.
+             *
+             * (cf. https://man7.org/linux/man-pages/man2/ptrace.2.html)
+            */
             syscall_nbr = ptrace(PTRACE_PEEKUSER, pid, sizeof(long) * ORIG_EAX, 0);
         } while (syscall_nbr != SYS_execve);
 
