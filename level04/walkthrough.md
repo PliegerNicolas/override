@@ -74,18 +74,22 @@ The decompiled binary (cf. [source](source.c)) is subject to a "Use of Inherentl
 
 The overflow and thus the shellcode based execution flow hijacking happens in the child process, which owns its own copy of the stack/heap.
 
-The parent traces the child and peeks at its syscall attempts.  
-The kernel blocks the child once any kind of `exec` is made, and because the parent never tells it to resume, the child stays locked until it is killed on timeout.
+The child asks to be **traced** by its parent, and asks to be notified *(`SIGHUP`)* if its parent dies.
+The parent loops, waiting on the child's state changes *(`stopped`, `continued`, `terminated`)*:
+- If the child terminated, normally *(`exit()`, `return`)* or by a signal *(`SIGSEGV`...)*, the parent exits too.
+- If the child is stopped, the parent peeks inside the kernel's held process state slot and reads the `ORIG_EAX` value, which holds the number of the syscall the child is in, to determine whether an `execve` was reached.
 
-This stop is a built-in `ptrace` feature as seen in it's [man page](https://man7.org/linux/man-pages/man2/ptrace.2.html).
+`ptrace` has a specific feature *(as seen in it's [man page](https://man7.org/linux/man-pages/man2/ptrace.2.html))* where every **successful** `execve` syscall causes the child to be sent a `SIGTRAP` signal, pausing it. The parent uses `wait()` to detect that paused state.
 ```sh
-If the PTRACE_O_TRACEEXEC option is not in effect, all successful
-calls to execve(2) by the traced process will cause it to be sent
-a SIGTRAP signal, giving the parent a chance to gain control
-before the new program begins execution.
+  If the PTRACE_O_TRACEEXEC option is not in effect, all successful
+  calls to execve(2) by the traced process will cause it to be sent
+  a SIGTRAP signal, giving the parent a chance to gain control
+  before the new program begins execution.
 ```
 
-`execve` and `execveat` being disallowed, we need to find different [syscall(s)](https://x86.syscall.sh/) we can take advantage of to extract the data present in `/home/users/level05/.pass`:
+Note that the parent never enables `PTRACE_SYSCALL`, so ordinary syscalls *(`open`, `read`, `write`, `sendfile`...)* raise no trace stop at all. Only this special post-`execve` `SIGTRAP` does.
+
+`execve` and `execveat` syscalls are out because they each trigger the `SIGTRAP` condition that would pause the child, respectively killing it or never resuming it. We need different [syscall(s)](https://x86.syscall.sh/) we can take advantage of to extract the data present in `/home/users/level05/.pass`:
 - `sys_open` -> `sys_sendfile`.
 - `sys_open` -> `sys_read` -> `sys_write`.
 
@@ -120,12 +124,15 @@ We now have to figure out:
 - the address of our buffer.
 - how many overflown bytes are necessary to reach `main()`'s saved return address.
 
-## Finding the address of `main()`'s return address.
+## Finding the address of the child's `main()` return address.
 
-We must measure under the **exact same conditions as the live run** (`env -i ~/level04`), otherwise
-the stack layout (and thus every address) drifts and the strict jump misses. We force gdb to launch
-the target through `env -i` (empty environment) with the identical `argv[0]`, so the measured
-addresses are byte-for-byte what we'll see at runtime — no NOP sled needed.
+As a process is allowed to only have one **tracer**, we would assume that running the binary under [GDB](https://fr.wikipedia.org/wiki/GNU_Debugger) isn't possible. This is a false assumption.
+
+[GDB](https://fr.wikipedia.org/wiki/GNU_Debugger) declares itself immediately as a **tracer**, winning the race against the child's `ptrace()` that would in turn fail. This leaves the parent **tracing** no one, blocked in `wait()` until the child terminates.
+
+We must use the `set follow-fork-mode child` option to be able to inspect the child's stack.
+
+We must measure under the **exact same conditions as the live run** (`env -i ~/level04`), otherwise the stack layout (and thus every address) drifts and the strict jump misses. We force gdb to launch the target through `env -i` (empty environment) with the identical `argv[0]`, so the measured addresses are byte-for-byte what we'll see at runtime.
 
 ```sh
 $ gdb -quiet -batch \
