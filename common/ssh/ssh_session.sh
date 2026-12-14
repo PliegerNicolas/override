@@ -88,9 +88,19 @@ ssh_initialize_socket() {
             -o ControlPath="$socket_path" \
             -o ControlPersist="10m" \
             -o ConnectTimeout="5" \
-            -p "$port" "$username@$host" 9>&-;
+            -p "$port" "$username@$host" 9>&- || exit 1;
 
-        exit "$?";
+        i=0;
+        while [ "$i" -lt 50 ]; do
+            if ssh -S "$socket_path" -O check "$username@$host" 2>/dev/null; then
+                exit 0;
+            fi
+            i=$((i + 1));
+            sleep 0.1;
+        done
+
+        _log "Error: SSH control socket did not become ready in time." >&2;
+        exit 1;
     );
 
     return "$?";
