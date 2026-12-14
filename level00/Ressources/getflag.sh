@@ -28,12 +28,13 @@ main() {
 
     log "Authenticating to SSH server at $host:$port with username '$username'...";
     SSHPASS="$(sshid_password)" ssh_initialize_socket "$host" "$port" "$username" || { log "Error: Failed to initialize SSH socket." >&2; return 1; };
-    ssh_exec_via_socket "$host" "$port" "$username" "rm -f /tmp/flag.txt && touch /tmp/flag.txt && chmod 666 /tmp/flag.txt";
+    flag_file="/tmp/flag_$username.txt";
+    ssh_exec_via_socket "$host" "$port" "$username" "rm -f $flag_file && touch $flag_file && chmod 666 $flag_file";
     {
         printf '%s\n' 'sleep 1.0';
-        printf '%s\n' 'cat /home/users/level01/.pass > /tmp/flag.txt';
+        printf '%s\n' "cat /home/users/level01/.pass > $flag_file";
     } | ssh_exec_via_socket "$host" "$port" "$username" "(printf '%s\n' '5276'; cat -) | env -i ~/level00";
-    flag=$(ssh_exec_via_socket "$host" "$port" "$username" "cat /tmp/flag.txt && rm -f /tmp/flag.txt");
+    flag=$(ssh_exec_via_socket "$host" "$port" "$username" "cat $flag_file && rm -f $flag_file");
     ssh_destroy_socket "$host" "$port" "$username" || { log "Error: Failed to destroy SSH socket." >&2; return 1; };
 
     if [ -z "$flag" ]; then

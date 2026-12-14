@@ -1,6 +1,8 @@
 #!/usr/bin/env sh
 
-URL="https://cdn.intra.42.fr/isos/OverRide.iso"
+# The subject has been updated around 01/11/2026.
+# The old ISO is not available anymore.
+URL=""
 
 # ##### #
 # UTILS #
